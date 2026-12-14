@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
-type Role = 'pemesan' | 'petugas';
+type Role = 'pemesan' | 'petugas' | 'guest';
 type Page = 'jadwal' | 'pesan' | 'transaksi' | 'tiket' | 'layani' | 'stasiun' | 'lokomotif' | 'gerbong' | 'kelola-jadwal';
 type Status = 'Menunggu Pembayaran' | 'Menunggu Verifikasi' | 'Terverifikasi' | 'Dibatalkan';
 type Transaction = {
@@ -218,6 +218,8 @@ export default function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [stopDrawer, setStopDrawer] = useState<JourneySchedule | null>(null);
   const [bookingSchedule, setBookingSchedule] = useState<JourneySchedule | null>(null);
+  const [pendingSchedule, setPendingSchedule] = useState<JourneySchedule | null>(null);
+  const [showBookingAuthPrompt, setShowBookingAuthPrompt] = useState(false);
   const [transactions, setTransactions] = useStoredState('jugijak-transactions', initialTransactions);
   const [stationRows, setStationRows] = useStoredState<string[][]>('jugijak-stations', initialStations);
   const [locomotiveRows, setLocomotiveRows] = useStoredState<string[][]>('jugijak-locomotives', initialLocomotives);
@@ -285,19 +287,49 @@ export default function App() {
 
   const login = (selectedRole: Role) => {
     setRole(selectedRole);
-    setPage(selectedRole === 'petugas' ? 'layani' : 'jadwal');
+    if (selectedRole === 'petugas') {
+      setPendingSchedule(null);
+      setPage('layani');
+      return;
+    }
+    if (selectedRole === 'guest') {
+      setPendingSchedule(null);
+      setPage('jadwal');
+      return;
+    }
+    if (selectedRole === 'pemesan' && pendingSchedule) {
+      setBookingSchedule(pendingSchedule);
+      setPendingSchedule(null);
+      setPage('pesan');
+      return;
+    }
+    setPage('jadwal');
   };
 
   const logout = () => {
     setRole(null);
     setAuthMode('login');
     setMobileNav(false);
+    setPendingSchedule(null);
   };
 
   const startBooking = (schedule: JourneySchedule) => {
+    if (role === 'guest') {
+      setPendingSchedule(schedule);
+      setShowBookingAuthPrompt(true);
+      setStopDrawer(null);
+      return;
+    }
+    if (role !== 'pemesan') return;
     setBookingSchedule(schedule);
     setPage('pesan');
     setStopDrawer(null);
+  };
+
+  const continueToAuth = (mode: 'login' | 'register') => {
+    setShowBookingAuthPrompt(false);
+    setAuthMode(mode);
+    setRole(null);
   };
 
   if (!role) {
@@ -306,24 +338,26 @@ export default function App() {
 
   const customerNav: { page: Page; label: string; icon: IconName }[] = [
     { page: 'jadwal', label: 'Jadwal', icon: 'calendar' },
-    { page: 'transaksi', label: 'Transaksi', icon: 'receipt' },
-    { page: 'tiket', label: 'Tiket & Riwayat', icon: 'ticket' },
+    ...(role === 'pemesan' ? [
+      { page: 'transaksi' as Page, label: 'Transaksi', icon: 'receipt' as IconName },
+      { page: 'tiket' as Page, label: 'Tiket & Riwayat', icon: 'ticket' as IconName },
+    ] : []),
   ];
 
   return <div className={role === 'petugas' ? 'staff-shell' : 'app-shell'}>
-    {role === 'pemesan' ? (
+    {role !== 'petugas' ? (
       <header className="topnav">
         <button className="brand" onClick={() => setPage('jadwal')}><span className="brand-mark"><Icon name="train" /></span><span>JUGIJAK<span>GIJUK</span></span></button>
         <nav className={mobileNav ? 'nav-links open' : 'nav-links'}>
           {customerNav.map(item => <button key={item.page} className={page === item.page ? 'active' : ''} onClick={() => { setPage(item.page); setMobileNav(false); }}><Icon name={item.icon} size={18} />{item.label}</button>)}
         </nav>
-        <div className="nav-account"><span className="avatar">AN</span><div><strong>Andi Nugraha</strong><small>Pemesan</small></div><button className="icon-btn" onClick={logout} title="Keluar"><Icon name="logout" size={18} /></button></div>
+        <div className="nav-account"><span className="avatar">{role === 'guest' ? 'GS' : 'AN'}</span><div><strong>{role === 'guest' ? 'Pengunjung' : 'Andi Nugraha'}</strong><small>{role === 'guest' ? 'Guest' : 'Pemesan'}</small></div><button className="icon-btn" onClick={logout} title="Keluar"><Icon name="logout" size={18} /></button></div>
         <button className="mobile-menu" onClick={() => setMobileNav(!mobileNav)}><Icon name={mobileNav ? 'close' : 'menu'} /></button>
       </header>
     ) : <StaffSidebar page={page} setPage={setPage} mobileNav={mobileNav} setMobileNav={setMobileNav} onLogout={logout} />}
 
     <main className={role === 'petugas' ? 'staff-main' : ''}>
-      {role === 'pemesan' && page === 'jadwal' && <SchedulePage schedules={schedules} stations={stationRows} locomotives={locomotiveRows} coaches={coachRows} onStops={setStopDrawer} onBook={startBooking} />}
+      {role !== 'petugas' && page === 'jadwal' && <SchedulePage isGuest={role === 'guest'} schedules={schedules} stations={stationRows} locomotives={locomotiveRows} coaches={coachRows} onStops={setStopDrawer} onBook={startBooking} />}
       {role === 'pemesan' && page === 'pesan' && <BookingWizard initialSchedule={bookingSchedule} schedules={schedules} coaches={coachRows} locomotives={locomotiveRows} transactions={transactions} onDone={(trx) => { setTransactions([trx, ...transactions]); setPage('transaksi'); setToast('Pesanan berhasil dibuat'); }} />}
       {role === 'pemesan' && page === 'transaksi' && <TransactionsPage transactions={transactions} setTransactions={setTransactions} onToast={setToast} />}
       {role === 'pemesan' && page === 'tiket' && <TicketsPage transactions={transactions} />}
@@ -331,7 +365,11 @@ export default function App() {
       {role === 'petugas' && page !== 'layani' && <CrudPage key={page} type={page} onToast={setToast} rowsOverride={page === 'stasiun' ? stationRows : page === 'lokomotif' ? locomotiveRows : page === 'gerbong' ? coachRows : page === 'kelola-jadwal' ? scheduleRows : undefined} onRowsChange={page === 'stasiun' ? setStationRows : page === 'lokomotif' ? setLocomotiveRows : page === 'gerbong' ? setCoachRows : page === 'kelola-jadwal' ? setScheduleRows : undefined} onSchedulesChange={setScheduleRows} stations={stationRows} locomotiveRows={locomotiveRows} coachRows={coachRows} scheduleRows={scheduleRows} />}
     </main>
 
-    {stopDrawer && <StopsDrawer schedule={stopDrawer} canBook={coachRows.some(coach => coach[4] === stopDrawer.kode_lokomotif)} onClose={() => setStopDrawer(null)} onBook={() => startBooking(stopDrawer)} />}
+    {stopDrawer && <StopsDrawer schedule={stopDrawer} canBook={coachRows.some(coach => coach[4] === stopDrawer.kode_lokomotif)} isGuest={role === 'guest'} onClose={() => setStopDrawer(null)} onBook={() => startBooking(stopDrawer)} />}
+    {showBookingAuthPrompt && pendingSchedule && <Modal title="Masuk untuk memesan tiket" onClose={() => { setShowBookingAuthPrompt(false); setPendingSchedule(null); }}>
+      <p className="delete-copy">Untuk memesan perjalanan <strong>{pendingSchedule.stasiun_asal} → {pendingSchedule.stasiun_tujuan}</strong>, masuk ke akun pemesan atau daftar akun baru. Jadwal pilihanmu akan tetap tersimpan.</p>
+      <div className="modal-actions"><button className="secondary-btn" onClick={() => { setShowBookingAuthPrompt(false); setPendingSchedule(null); }}>Nanti</button><button className="secondary-btn" onClick={() => continueToAuth('register')}>Daftar</button><button className="primary-btn" onClick={() => continueToAuth('login')}>Masuk</button></div>
+    </Modal>}
     {toast && <div className="toast"><span><Icon name="check" size={16} /></span>{toast}</div>}
   </div>;
 }
@@ -358,12 +396,17 @@ function AuthScreen({ mode, setMode, onLogin, onToast, toast }: { mode: 'login' 
         <h2>{mode === 'login' ? 'Masuk ke akunmu' : 'Mulai perjalananmu'}</h2>
         <p className="form-intro">{mode === 'login' ? 'Masukkan detail akun untuk melanjutkan perjalanan.' : 'Isi data berikut untuk membuat akun pemesan.'}</p>
         {mode === 'login' ? <>
-          <div className="role-toggle"><button className={loginRole === 'pemesan' ? 'active' : ''} onClick={() => setLoginRole('pemesan')}><Icon name="user" size={17} />Pemesan</button><button className={loginRole === 'petugas' ? 'active' : ''} onClick={() => setLoginRole('petugas')}><Icon name="building" size={17} />Petugas</button></div>
-          <label>Email<input defaultValue={loginRole === 'pemesan' ? 'andi@email.com' : 'petugas@jugijakgijuk.id'} key={loginRole} type="email" /></label>
-          <label>Password<div className="input-action"><input defaultValue="jugijak123" type={showPassword ? 'text' : 'password'} /><button onClick={() => setShowPassword(!showPassword)} type="button">{showPassword ? 'Sembunyikan' : 'Lihat'}</button></div></label>
-          <div className="form-options"><label className="check-label"><input type="checkbox" /> Ingat saya</label><button>Lupa password?</button></div>
-          <button className="primary-btn full" onClick={() => onLogin(loginRole)}>Masuk <Icon name="arrow" size={18} /></button>
-          <p className="switch-copy">Belum punya akun? <button onClick={() => setMode('register')}>Daftar sekarang</button></p>
+          <div className="role-toggle"><button className={loginRole === 'pemesan' ? 'active' : ''} onClick={() => setLoginRole('pemesan')}><Icon name="user" size={17} />Pemesan</button><button className={loginRole === 'petugas' ? 'active' : ''} onClick={() => setLoginRole('petugas')}><Icon name="building" size={17} />Petugas</button><button className={loginRole === 'guest' ? 'active' : ''} onClick={() => setLoginRole('guest')}><Icon name="search" size={17} />Guest</button></div>
+          {loginRole === 'guest' ? <>
+            <div className="guest-access-note"><strong>Lihat jadwal tanpa akun</strong><span>Guest hanya dapat melihat jadwal dan detail pemberhentian. Pemesanan dan transaksi tidak tersedia.</span></div>
+            <button className="primary-btn full" onClick={() => onLogin('guest')}>Lanjut sebagai Guest <Icon name="arrow" size={18} /></button>
+          </> : <>
+            <label>Email<input defaultValue={loginRole === 'pemesan' ? 'andi@email.com' : 'petugas@jugijakgijuk.id'} key={loginRole} type="email" /></label>
+            <label>Password<div className="input-action"><input defaultValue="jugijak123" type={showPassword ? 'text' : 'password'} /><button onClick={() => setShowPassword(!showPassword)} type="button">{showPassword ? 'Sembunyikan' : 'Lihat'}</button></div></label>
+            <div className="form-options"><label className="check-label"><input type="checkbox" /> Ingat saya</label><button>Lupa password?</button></div>
+            <button className="primary-btn full" onClick={() => onLogin(loginRole)}>Masuk <Icon name="arrow" size={18} /></button>
+            <p className="switch-copy">Belum punya akun? <button onClick={() => setMode('register')}>Daftar sekarang</button></p>
+          </>}
         </> : <>
           <div className="form-grid"><label>Nama lengkap<input placeholder="Nama sesuai identitas" /></label><label>No. identitas<input placeholder="16 digit NIK" /></label></div>
           <label>Email<input type="email" placeholder="nama@email.com" /></label>
@@ -382,7 +425,7 @@ function PageHeader({ eyebrow, title, text, action }: { eyebrow: string; title: 
   return <div className="page-header"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{text}</p></div>{action}</div>;
 }
 
-function SchedulePage({ schedules, stations, locomotives, coaches, onStops, onBook }: { schedules: JourneySchedule[]; stations: string[][]; locomotives: string[][]; coaches: string[][]; onStops: (s: JourneySchedule) => void; onBook: (s: JourneySchedule) => void }) {
+function SchedulePage({ isGuest, schedules, stations, locomotives, coaches, onStops, onBook }: { isGuest: boolean; schedules: JourneySchedule[]; stations: string[][]; locomotives: string[][]; coaches: string[][]; onStops: (s: JourneySchedule) => void; onBook: (s: JourneySchedule) => void }) {
   const [from, setFrom] = useState('Semua Asal');
   const [to, setTo] = useState('Semua Tujuan');
   const [date, setDate] = useState('');
@@ -392,8 +435,9 @@ function SchedulePage({ schedules, stations, locomotives, coaches, onStops, onBo
     (!date || date === schedule.tanggal),
   );
   return <div className="page-container">
-    <section className="welcome"><div><p className="eyebrow">Halo, Andi</p><h1>Mau pergi ke mana?</h1><p>Temukan jadwal terbaik untuk perjalanan berikutnya.</p></div><div className="welcome-train"><Icon name="train" size={74} /></div></section>
-    <div className="search-card">
+    <PromoCarousel />
+    <section className="welcome"><div><p className="eyebrow">Halo, {isGuest ? 'Guest' : 'Andi'}</p><h1>Mau pergi ke mana?</h1><p>Temukan jadwal terbaik untuk perjalanan berikutnya.</p></div><div className="welcome-train"><Icon name="train" size={74} /></div></section>
+    <div className="search-card" id="journey-search">
       <label><span>Stasiun asal</span><div className="select-wrap"><Icon name="building" size={19} /><select value={from} onChange={e => setFrom(e.target.value)}><option>Semua Asal</option>{stations.map(([id, name]) => <option key={id}>{name}</option>)}</select></div></label>
       <button className="swap" onClick={() => { if (to !== 'Semua Tujuan') { setFrom(to); setTo(from === 'Semua Asal' ? 'Semua Tujuan' : from); } }}>⇄</button>
       <label><span>Stasiun tujuan</span><div className="select-wrap"><Icon name="map" size={19} /><select value={to} onChange={e => setTo(e.target.value)}><option>Semua Tujuan</option>{stations.map(([id, name]) => <option key={id}>{name}</option>)}</select></div></label>
@@ -415,14 +459,58 @@ function SchedulePage({ schedules, stations, locomotives, coaches, onStops, onBo
   </div>;
 }
 
-function StopsDrawer({ schedule, canBook, onClose, onBook }: { schedule: JourneySchedule; canBook: boolean; onClose: () => void; onBook: () => void }) {
+const promoSlides = [
+  { eyebrow: 'Promo perjalanan', title: 'Jalan-jalan lebih hemat', detail: 'Nikmati diskon hingga 20% untuk perjalanan pilihan.', code: 'JALANHEMAT', badge: 'HEMAT HINGGA 20%', tone: 'sunset' },
+  { eyebrow: 'Temukan perjalanan', title: 'Liburan dimulai dari sini', detail: 'Cari inspirasi rute dan rencanakan perjalananmu berikutnya.', code: 'PILIHJADWAL', badge: 'SAATNYA LIBURAN', tone: 'ocean' },
+  { eyebrow: 'Penawaran spesial', title: 'Makin jauh, makin seru', detail: 'Cek jadwal kereta favorit dan jangan lewatkan promo terbaru.', code: 'WAKTUNYAJALAN', badge: 'MULAI PETUALANGAN', tone: 'violet' },
+];
+
+function PromoCarousel() {
+  const [activeSlide, setActiveSlide] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setActiveSlide(current => (current + 1) % promoSlides.length), 6000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const changeSlide = (direction: number) => {
+    setActiveSlide(current => (current + direction + promoSlides.length) % promoSlides.length);
+  };
+  const slide = promoSlides[activeSlide];
+
+  return <section className={`promo-carousel promo-${slide.tone}`} aria-label="Promo perjalanan">
+    <div className="promo-copy" aria-live="polite">
+      <p className="promo-eyebrow"><Icon name="ticket" size={15} />{slide.eyebrow}</p>
+      <h2>{slide.title}</h2>
+      <p>{slide.detail}</p>
+      <span className="promo-code">Kode promo <strong>{slide.code}</strong></span>
+      <button className="promo-cta" onClick={() => document.getElementById('journey-search')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Cari jadwal <Icon name="arrow" size={16} /></button>
+    </div>
+    <div className="promo-art" aria-hidden="true">
+      <span className="promo-sun" />
+      <span className="promo-hill promo-hill-back" />
+      <span className="promo-hill promo-hill-front" />
+      <span className="promo-track promo-track-back" />
+      <span className="promo-track promo-track-front" />
+      <div className="promo-train"><Icon name="train" size={132} /></div>
+      <div className="promo-ticket"><span>{slide.badge}</span><strong>{activeSlide === 0 ? '20%' : 'GO!'}</strong><small>Rencanakan trip-mu</small></div>
+    </div>
+    <div className="promo-controls">
+      <button aria-label="Promo sebelumnya" onClick={() => changeSlide(-1)}>‹</button>
+      <div>{promoSlides.map((item, index) => <button key={item.code} className={index === activeSlide ? 'active' : ''} aria-label={`Tampilkan promo ${index + 1}`} aria-current={index === activeSlide ? 'true' : undefined} onClick={() => setActiveSlide(index)} />)}</div>
+      <button aria-label="Promo selanjutnya" onClick={() => changeSlide(1)}>›</button>
+    </div>
+  </section>;
+}
+
+function StopsDrawer({ schedule, canBook, isGuest, onClose, onBook }: { schedule: JourneySchedule; canBook: boolean; isGuest: boolean; onClose: () => void; onBook: () => void }) {
   return <div className="drawer-backdrop" onClick={onClose}><aside className="drawer" onClick={e => e.stopPropagation()}>
     <div className="drawer-head"><div><p className="eyebrow">Detail perjalanan</p><h2>Pemberhentian</h2></div><button className="icon-btn" onClick={onClose}><Icon name="close" /></button></div>
     <div className="drawer-route"><span>{schedule.stasiun_asal}</span><Icon name="arrow" /><span>{schedule.stasiun_tujuan}</span></div>
     <div className="timeline">{schedule.stops.map((stop, i) => <div className="timeline-row" key={stop}><div className="time">{i === 0 ? schedule.waktu_berangkat : i === schedule.stops.length - 1 ? schedule.waktu_tiba : `${9 + i}:15`}</div><div className={`timeline-dot ${i === 0 || i === schedule.stops.length - 1 ? 'major' : ''}`}><i /></div><div><strong>{stop}</strong><span>{i === 0 ? 'Berangkat' : i === schedule.stops.length - 1 ? 'Tiba tujuan' : `Berhenti 5 menit · Urutan ${i + 1}`}</span></div></div>)}</div>
     <div className="drawer-summary"><span>Durasi perjalanan</span><strong>{formatDuration(schedule.waktu_berangkat, schedule.waktu_tiba)}</strong></div>
     {!canBook && <p className="secure-note">Belum ada gerbong untuk lokomotif pada jadwal ini.</p>}
-    <button className="primary-btn full" disabled={!canBook} onClick={onBook}>Pilih jadwal ini <Icon name="arrow" size={18} /></button>
+    {canBook && <button className="primary-btn full" onClick={onBook}>{isGuest ? 'Masuk atau daftar untuk pesan' : 'Pilih jadwal ini'} <Icon name="arrow" size={18} /></button>}
   </aside></div>;
 }
 
